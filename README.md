@@ -40,7 +40,7 @@ flowchart LR
 
 | Component | Version | Role |
 | --- | --- | --- |
-| MinIO | RELEASE.2025-09-07T16-13-09Z | S3-compatible object storage, plus the STS that vending needs |
+| MinIO | RELEASE.2025-09-07T16-13-09Z (built from source) | S3-compatible object storage, plus the STS that vending needs |
 | Apache Polaris | 1.7.0 | Iceberg REST catalog and authorisation boundary |
 | PostgreSQL | 18.1 | Polaris and Airflow metadata, so the catalog survives a restart |
 | Trino | 483 | SQL engine, coordinator and one worker |
@@ -51,6 +51,8 @@ flowchart LR
 ## Quick start
 
 You need Docker with about 8 CPUs and 12 GB of memory (the configuration it was measured on) and `curl`. Every credential in this repository is a **dev-only default** for a private compose network — see [Limits](#limits).
+
+MinIO no longer publishes container images, so `docker compose up` builds the pinned server and `mc` releases from their upstream git tags with [`docker/minio/Dockerfile`](docker/minio/Dockerfile). The first run compiles them (a few minutes, needs access to github.com and the Go module proxy); later runs reuse the image.
 
 ```bash
 # 1. Storage, catalog and Trino. Wait until polaris and trino-coordinator report healthy.
