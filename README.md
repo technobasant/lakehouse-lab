@@ -55,8 +55,11 @@ You need Docker with about 8 CPUs and 12 GB of memory (the configuration it was 
 MinIO no longer publishes container images, so `docker compose up` builds the pinned server and `mc` releases from their upstream git tags with [`docker/minio/Dockerfile`](docker/minio/Dockerfile). The first run compiles them (a few minutes, needs access to github.com and the Go module proxy); later runs reuse the image.
 
 ```bash
-# 1. Storage, catalog and Trino. Wait until polaris and trino-coordinator report healthy.
+# 1. Storage, catalog and Trino. The coordinator (which starts after polaris is healthy)
+#    reports healthy only once a query has run on a worker, so wait for that.
 docker compose up -d
+while [ "$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q trino-coordinator)")" = starting ]; do sleep 5; done
+docker compose ps trino-coordinator   # STATUS must read "(healthy)"
 
 # 2. Create the catalog and the grant chain (principal → principal_role → catalog_role → catalog).
 #    Idempotent: a second run answers 409 and carries on.

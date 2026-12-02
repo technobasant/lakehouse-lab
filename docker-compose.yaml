@@ -190,17 +190,25 @@ services:
       - "8080:8080"
     volumes:
       - ./trino/coordinator/etc:/etc/trino:ro
+    # Healthy only when a query runs to completion. /v1/info answers 200 while
+    # Trino is still initialising ("Trino server is still initializing"), and the
+    # coordinator does not schedule work on itself (node-scheduler.include-
+    # coordinator=false), so a table scan only succeeds once a worker has
+    # registered. That is what step 3 of the README quick start needs.
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/v1/info"]
+      test: ["CMD", "trino", "--execute", "SELECT count(*) FROM tpch.tiny.nation"]
       interval: 10s
-      timeout: 5s
+      timeout: 20s
       retries: 30
+      start_period: 30s
 
   trino-worker:
     image: trinodb/trino:483
+    # service_started, not service_healthy: the coordinator is only healthy once
+    # a worker has joined, so waiting for it here would never finish.
     depends_on:
       trino-coordinator:
-        condition: service_healthy
+        condition: service_started
     volumes:
       - ./trino/worker/etc:/etc/trino:ro
 
