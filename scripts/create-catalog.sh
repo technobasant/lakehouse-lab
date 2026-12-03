@@ -18,7 +18,7 @@
 # =============================================================================
 set -euo pipefail
 
-POLARIS_URL="${POLARIS_URL:-http://localhost:8181}"
+POLARIS_URL="${POLARIS_URL:-http://localhost:${POLARIS_PORT:-8181}}"
 CLIENT_ID="${CLIENT_ID:-root}"
 CLIENT_SECRET="${CLIENT_SECRET:-s3cr3t-dev-only}"
 CATALOG="${CATALOG:-lakehouse}"

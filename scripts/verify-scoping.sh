@@ -12,7 +12,9 @@
 #   whole warehouse bucket           DENY (AccessDenied)
 #
 # Run it from a container on the compose network:
-#   docker run --rm --network lakehouse_default -v "$PWD/scripts:/s:ro" \
+#   NET="$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}' \
+#          "$(docker compose ps -q trino-coordinator)")"
+#   docker run --rm --network "$NET" -v "$PWD/scripts:/s:ro" \
 #     --entrypoint bash amazon/aws-cli:latest /s/verify-scoping.sh
 #
 # Two things that make this look broken when it is not, both cost me a while:

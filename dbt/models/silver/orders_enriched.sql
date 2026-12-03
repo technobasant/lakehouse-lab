@@ -45,7 +45,11 @@ from {{ source('bronze', 'orders') }}      o
 join {{ source('bronze', 'customers') }}   c on c.custkey = o.custkey
 
 {% if is_incremental() %}
-  -- Only orders newer than what we already hold. On the first run the table
-  -- does not exist and this branch is skipped entirely.
-  where o.orderdate > (select coalesce(max(orderdate), date '1990-01-01') from {{ this }})
+  -- Re-read the newest day we already hold as well as anything after it. The
+  -- DAG lands a whole day per run, and a second run on the same day (a manual
+  -- trigger, a retry) stamps the same orderdate: a strict `>` skips those rows
+  -- for good. Re-reading that day is safe because the merge is keyed on
+  -- orderkey, so rows already present are updated in place, not duplicated.
+  -- On the first run the table does not exist and this branch is skipped.
+  where o.orderdate >= (select coalesce(max(orderdate), date '1990-01-01') from {{ this }})
 {% endif %}

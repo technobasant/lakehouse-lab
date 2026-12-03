@@ -9,5 +9,6 @@ FROM apache/airflow:3.3.1-python3.12
 # manual `dbt run` cannot drift.
 USER airflow
 RUN pip install --no-cache-dir \
+      "dbt-core==1.12.2" \
       "dbt-trino==1.10.3" \
       "apache-airflow-providers-trino==6.3.0"

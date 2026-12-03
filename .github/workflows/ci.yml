@@ -35,6 +35,6 @@ jobs:
         env:
           DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
         run: |
-          pip install "dbt-trino==1.10.3"
+          pip install "dbt-core==1.12.2" "dbt-trino==1.10.3"
           dbt parse --profiles-dir . --project-dir . \
             --target-path /tmp/dbt-target --log-path /tmp/dbt-logs
