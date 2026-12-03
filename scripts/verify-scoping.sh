@@ -25,7 +25,8 @@
 #   2. `aws s3 ls` needs the trailing slash and a region. Without them the call
 #      fails in a way that is indistinguishable from AccessDenied at a glance.
 #
-# Prints allow/deny only. No secret reaches stdout.
+# Prints allow/deny only. No secret reaches stdout. Exits 1 unless the own
+# prefix lists objects and both other prefixes answer AccessDenied.
 # =============================================================================
 set -euo pipefail
 
@@ -33,12 +34,6 @@ POLARIS_URL="${POLARIS_URL:-http://polaris:8181}"
 S3_ENDPOINT="${S3_ENDPOINT:-http://minio:9000}"
 CATALOG="${CATALOG:-lakehouse}"
 export AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:-us-east-1}"
-
-TOKEN="$(curl -s -X POST "$POLARIS_URL/api/catalog/v1/oauth/tokens" \
-  -d grant_type=client_credentials -d client_id=root \
-  -d client_secret="${POLARIS_ROOT_SECRET:-s3cr3t-dev-only}" -d 'scope=PRINCIPAL_ROLE:ALL' \
-  | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')"
-[ -n "$TOKEN" ] || { echo "no token from $POLARIS_URL"; exit 1; }
 
 load() { # namespace table -> /tmp/<table>.json
   curl -s -H "Authorization: Bearer $TOKEN" \
@@ -55,16 +50,43 @@ print(c['config'][sys.argv[2]] if sys.argv[2].startswith('s3.') else c.get(sys.a
 " "$1" "$2"
 }
 
-probe() { # label  s3-uri
-  local out rc
-  set +e; out="$(aws --endpoint-url "$S3_ENDPOINT" s3 ls "$2" --recursive 2>&1)"; rc=$?; set -e
+# probe  expect  label  s3-uri
+#   expect=allow: the listing must succeed and return at least one object.
+#   expect=deny:  the listing must fail with AccessDenied, and nothing else.
+# A connection error, an empty own prefix or an unexpected ALLOW all mark the
+# run failed, so the exit status is a usable release check and not just the
+# printed table.
+FAILED=0
+probe() {
+  local expect="$1" label="$2" uri="$3" out rc n reason
+  set +e; out="$(aws --endpoint-url "$S3_ENDPOINT" s3 ls "$uri" --recursive 2>&1)"; rc=$?; set -e
   if [ "$rc" -eq 0 ]; then
-    printf '  %-34s ALLOW  %s objects\n' "$1" "$(printf '%s\n' "$out" | grep -c . || true)"
+    n="$(printf '%s\n' "$out" | grep -c . || true)"
+    printf '  %-34s ALLOW  %s objects\n' "$label" "$n"
+    if [ "$expect" = deny ]; then
+      echo "    FAIL: expected AccessDenied"; FAILED=1
+    elif [ "$n" -eq 0 ]; then
+      echo "    FAIL: own prefix listed no objects"; FAILED=1
+    fi
   else
-    printf '  %-34s DENY   %s\n' "$1" \
-      "$(printf '%s\n' "$out" | grep -o 'AccessDenied\|[A-Za-z]*Error' | head -1)"
+    reason="$(printf '%s\n' "$out" | grep -o 'AccessDenied\|[A-Za-z]*Error' | head -1 || true)"
+    printf '  %-34s DENY   %s\n' "$label" "${reason:-exit $rc}"
+    if [ "$expect" = allow ]; then
+      echo "    FAIL: own prefix must be readable"; FAILED=1
+    elif [ "$reason" != AccessDenied ]; then
+      echo "    FAIL: denied for the wrong reason, isolation not shown"; FAILED=1
+    fi
   fi
 }
+
+# Sourced by scripts/test-verify-scoping.sh to test probe() alone.
+[ "${VERIFY_SCOPING_LIB:-}" = 1 ] && return 0
+
+TOKEN="$(curl -s -X POST "$POLARIS_URL/api/catalog/v1/oauth/tokens" \
+  -d grant_type=client_credentials -d client_id=root \
+  -d client_secret="${POLARIS_ROOT_SECRET:-s3cr3t-dev-only}" -d 'scope=PRINCIPAL_ROLE:ALL' \
+  | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')"
+[ -n "$TOKEN" ] || { echo "no token from $POLARIS_URL"; exit 1; }
 
 load bronze orders
 load bronze customers
@@ -82,6 +104,10 @@ echo "credential vended for bronze.orders"
 echo "  prefix: $OWN"
 echo
 echo "using only that credential:"
-probe "own prefix"                "$OWN/"
-probe "sibling bronze.customers"  "$SIB/"
-probe "whole warehouse bucket"    "s3://warehouse/"
+probe allow "own prefix"                "$OWN/"
+probe deny  "sibling bronze.customers"  "$SIB/"
+probe deny  "whole warehouse bucket"    "s3://warehouse/"
+
+if [ "$FAILED" -ne 0 ]; then
+  echo; echo "scoping check FAILED"; exit 1
+fi

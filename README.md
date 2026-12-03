@@ -52,7 +52,13 @@ flowchart LR
 
 You need Docker with about 8 CPUs and 12 GB of memory (the configuration it was measured on) and `curl`. Every credential in this repository is a **dev-only default** for a private compose network — see [Limits](#limits).
 
-The stack publishes these host ports: 8080 Trino, 8081 Airflow, 8181 and 8182 Polaris, 9000 and 9001 MinIO, and 9030 and 8030 for StarRocks under the `engines` profile. If one is taken, set its variable before starting, for example `TRINO_PORT=18080 docker compose up -d`; the variable names are in [`docker-compose.yaml`](docker-compose.yaml), and nothing inside the compose network changes.
+The stack publishes these ports on 127.0.0.1 only: 8080 Trino, 8081 Airflow, 8181 and 8182 Polaris, 9000 and 9001 MinIO, and 9030 and 8030 for StarRocks under the `engines` profile. If one is taken, export its variable in the shell you run every step from, before the first command. A prefix on one command lasts for that command only, so a later `docker compose` call would move the service back to the default port and recreate it:
+
+```bash
+export TRINO_PORT=18080     # and POLARIS_PORT, AIRFLOW_PORT, MINIO_API_PORT ... as needed
+```
+
+`scripts/create-catalog.sh` reads `POLARIS_PORT` too. The variable names are in [`docker-compose.yaml`](docker-compose.yaml); nothing inside the compose network changes. `LAKEHOUSE_BIND` changes the interface, and the Airflow UI has no login, so leave it on 127.0.0.1 unless the host is private.
 
 MinIO no longer publishes container images, so `docker compose up` builds the pinned server and `mc` releases from their upstream git tags with [`docker/minio/Dockerfile`](docker/minio/Dockerfile). The first run compiles them (a few minutes, needs access to github.com and the Go module proxy); later runs reuse the image.
 
@@ -76,7 +82,7 @@ docker run --rm --network "$NET" -v "$PWD/scripts:/s:ro" \
   --entrypoint bash amazon/aws-cli:latest /s/verify-scoping.sh
 ```
 
-Expected from step 4:
+Expected from step 4. The script exits 0 only on this result: objects listed under its own prefix, and AccessDenied, not any other error, for the other two.
 
 ```text
 credential vended for bronze.orders

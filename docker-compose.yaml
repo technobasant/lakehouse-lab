@@ -19,6 +19,9 @@
 
 name: lakehouse
 
+# Every published port binds to 127.0.0.1 unless LAKEHOUSE_BIND says otherwise.
+# The Airflow UI below has no login and every credential here is a dev default,
+# so nothing should answer on an interface another machine can reach.
 services:
   # MinIO no longer publishes images (Docker Hub minio/minio and minio/mc 404),
   # so both are built from the pinned upstream git tags by docker/minio/Dockerfile.
@@ -36,8 +39,8 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-lakehouse}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-lakehouse-dev-only}
     ports:
-      - "${MINIO_API_PORT:-9000}:9000"
-      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+      - "${LAKEHOUSE_BIND:-127.0.0.1}:${MINIO_API_PORT:-9000}:9000"
+      - "${LAKEHOUSE_BIND:-127.0.0.1}:${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
       - minio_data:/data
     healthcheck:
@@ -127,8 +130,8 @@ services:
       minio-init:
         condition: service_completed_successfully
     ports:
-      - "${POLARIS_PORT:-8181}:8181"   # Iceberg REST API
-      - "${POLARIS_MGMT_PORT:-8182}:8182"   # management: /q/health, /q/metrics
+      - "${LAKEHOUSE_BIND:-127.0.0.1}:${POLARIS_PORT:-8181}:8181"   # Iceberg REST API
+      - "${LAKEHOUSE_BIND:-127.0.0.1}:${POLARIS_MGMT_PORT:-8182}:8182"   # management: /q/health, /q/metrics
     environment:
       # realm,client-id,client-secret. Has no effect with relational-jdbc:
       # Polaris only auto-bootstraps the in-memory store, so polaris-bootstrap
@@ -187,7 +190,7 @@ services:
       polaris:
         condition: service_healthy
     ports:
-      - "${TRINO_PORT:-8080}:8080"
+      - "${LAKEHOUSE_BIND:-127.0.0.1}:${TRINO_PORT:-8080}:8080"
     volumes:
       - ./trino/coordinator/etc:/etc/trino:ro
     # Healthy only when a query runs to completion. /v1/info answers 200 while
@@ -253,7 +256,7 @@ services:
       trino-coordinator:
         condition: service_healthy
     ports:
-      - "${AIRFLOW_PORT:-8081}:8080"
+      - "${LAKEHOUSE_BIND:-127.0.0.1}:${AIRFLOW_PORT:-8081}:8080"
     environment:
       AIRFLOW__CORE__EXECUTOR: LocalExecutor
       AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:-airflow-dev-only}@airflow-db:5432/airflow
@@ -286,8 +289,8 @@ services:
       polaris:
         condition: service_healthy
     ports:
-      - "${STARROCKS_MYSQL_PORT:-9030}:9030"   # MySQL protocol
-      - "${STARROCKS_HTTP_PORT:-8030}:8030"   # FE HTTP
+      - "${LAKEHOUSE_BIND:-127.0.0.1}:${STARROCKS_MYSQL_PORT:-9030}:9030"   # MySQL protocol
+      - "${LAKEHOUSE_BIND:-127.0.0.1}:${STARROCKS_HTTP_PORT:-8030}:8030"   # FE HTTP
     healthcheck:
       test: ["CMD-SHELL", "mysql -h127.0.0.1 -P9030 -uroot -e 'SELECT 1' || exit 1"]
       interval: 15s

@@ -21,6 +21,15 @@ jobs:
       - name: Shell scripts pass shellcheck
         run: shellcheck scripts/*.sh
 
+      - name: Scoping check fails on a broken result
+        run: bash scripts/test-verify-scoping.sh
+
+      # A passwordless admin UI must not be reachable from another machine.
+      - name: Every published port binds to localhost
+        run: |
+          docker compose --profile orchestration --profile tools --profile engines config --format json \
+            | python3 -c 'import json,sys; c=json.load(sys.stdin); bad=[(n,p) for n,s in c["services"].items() for p in s.get("ports",[]) if p.get("host_ip")!="127.0.0.1"]; print(len([1 for s in c["services"].values() for p in s.get("ports",[])]),"published ports"); sys.exit(f"not on localhost: {bad}" if bad else 0)'
+
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"

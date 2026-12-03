@@ -7,7 +7,8 @@ commit, and a table nobody compacts gets slower every single run.
 
 Three tasks, each doing one thing:
 
-    land      append a day of orders to bronze, as an ingest would
+    land      land a batch of orders in bronze, as an ingest would; a replay
+              of the same run lands nothing new
     transform dbt build — silver by MERGE, gold rebuilt from silver
     maintain  optimize (compact), then expire old snapshots
 
@@ -44,33 +45,57 @@ def _run(sql: str) -> None:
 )
 def lakehouse_pipeline():
     @task
-    def land(**context) -> int:
-        """Append one logical day of orders to bronze.
+    def land(**context) -> dict[str, int]:
+        """Land one batch of orders in bronze. Landing the same batch twice is a no-op.
 
-        Keyed off the run's timestamp so a re-run of the same interval writes
-        the same keys, which is what makes the downstream MERGE meaningful
-        rather than an append in disguise.
+        A batch is one DAG run, and its identity is the run's timestamp:
+        `logical_date` for a scheduled run, `run_after` for a manual one.
+        `context["logical_date"]` raises KeyError on Airflow 3 for a manually
+        triggered run (AIP-83 made logical date optional), so the task reads the
+        DAG run directly. Both values are fixed for the life of the run, so
+        clearing and re-running a task, or the whole run, lands the same batch.
 
-        `context["logical_date"]` is what this was, and it raises KeyError on
-        Airflow 3. AIP-83 made logical date optional: a manually triggered run
-        has none at all, so the key is simply absent and the task dies before it
-        reaches Trino. `dag_run.run_after` is always populated; fall back to it
-        and the DAG behaves identically whether it was scheduled or triggered.
+        Three things make the replay safe:
+
+        - Keys: each batch owns the key range starting at
+          `epoch_seconds * 10,000,000`. TPC-H SF1 order keys stay below
+          6,000,000, so two batches can never produce the same key, and no batch
+          collides with the original 1.5 million.
+        - Rows: the source slice is `ORDER BY orderkey LIMIT 20000`. Without the
+          order, LIMIT may return different rows on a re-run, which means
+          different keys for the same batch.
+        - Write: `MERGE ... WHEN NOT MATCHED THEN INSERT`, one atomic statement.
+          A replay matches every row and inserts none. An INSERT would append the
+          batch again, and silver's MERGE then fails because one target row
+          matches two source rows.
         """
         run = context["dag_run"]
         stamp = getattr(run, "logical_date", None) or run.run_after
         ds = stamp.strftime("%Y-%m-%d")
-        offset = int(stamp.timestamp()) % 1_000_000
-        _run(
+        base = int(stamp.timestamp()) * 10_000_000
+        hook = TrinoHook(trino_conn_id="trino_lakehouse")
+        hook.run(
             f"""
-            INSERT INTO {CATALOG}.bronze.orders
-            SELECT orderkey + 100000000 + {offset}, custkey, 'O', totalprice,
-                   DATE '{ds}', orderpriority, clerk
-            FROM tpch.sf1.orders
-            LIMIT 20000
+            MERGE INTO {CATALOG}.bronze.orders t
+            USING (
+                SELECT orderkey + {base} AS orderkey, custkey, 'O' AS orderstatus,
+                       totalprice, DATE '{ds}' AS orderdate, orderpriority, clerk
+                FROM tpch.sf1.orders
+                ORDER BY orderkey
+                LIMIT 20000
+            ) s
+            ON t.orderkey = s.orderkey AND t.orderdate = s.orderdate
+            WHEN NOT MATCHED THEN INSERT
+                (orderkey, custkey, orderstatus, totalprice, orderdate, orderpriority, clerk)
+                VALUES (s.orderkey, s.custkey, s.orderstatus, s.totalprice,
+                        s.orderdate, s.orderpriority, s.clerk)
             """
         )
-        return 20000
+        rows = hook.get_first(
+            f"SELECT count(*) FROM {CATALOG}.bronze.orders "
+            f"WHERE orderkey BETWEEN {base} AND {base + 9_999_999}"
+        )[0]
+        return {"batch_key_base": base, "rows_in_batch": rows}
 
     @task.bash(cwd="/opt/airflow/dbt")
     def transform() -> str:
